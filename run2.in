@@ -1,0 +1,108 @@
+#
+# 1. 初始化
+units           real
+atom_style      full
+boundary        p p f
+neighbor        2.0 bin
+neigh_modify    delay 0 every 1 check yes
+
+bond_style      harmonic
+angle_style     harmonic
+
+# 2. 读取数据
+read_data       system.data
+
+# 3. 力场参数 
+
+pair_style      lj/cut/coul/long 10.0
+kspace_style    pppm 1.0e-4
+kspace_modify   slab 3.0
+pair_modify     mix arithmetic
+
+# --- 键参数 (Bond Coeffs) ---
+# Bond 1: CNT C-C
+bond_coeff      1   400.0   1.42
+# Bond 2: Water O-H
+bond_coeff      2   450.0   0.9572
+# Bond 3: 离子/杂质键 
+bond_coeff      3   100.0   2.0
+
+# --- 角参数 (Angle Coeffs) ---
+# Angle 1: CNT
+angle_coeff     1   60.0    120.0
+# Angle 2: Water H-O-H
+angle_coeff     2   55.0    104.52
+
+# --- 非键参数 (Pair Coeffs) ---
+pair_coeff      1 1  0.0700  3.5500  # Type 1: C
+pair_coeff      2 2  0.1521  3.1507  # Type 2: O
+pair_coeff      3 3  0.0000  0.4000  # Type 3: H
+pair_coeff      4 4  0.0469  2.4299  # Type 4: Na
+pair_coeff      5 5  0.1500  4.0447  # Type 5: Cl
+
+# 4. 分组与核心修正
+
+group           cnt      type 1
+group           water    type 2 3
+group           ions     type 4 5
+group           mobile   union water ions
+
+compute         mobile_temp mobile temp
+
+neigh_modify    exclude group cnt cnt
+
+delete_bonds    ions multi
+
+# 5. 约束设置
+fix             freeze_cnt cnt setforce 0.0 0.0 0.0
+velocity        cnt set 0.0 0.0 0.0
+
+# 水分子 SHAKE (2.0fs 步长必需)
+fix             myshake water shake 0.0001 20 0 b 2 a 2
+
+# 反射墙 (防止真空逃逸)
+fix             wall_z all wall/reflect zlo -90.0 zhi 90.0
+
+# 6. 平衡阶段
+thermo          100
+# 监控 c_mobile_temp 而不是默认的 temp
+thermo_style    custom step c_mobile_temp press pe evdwl ecoul
+
+# 最小化
+minimize        1.0e-4 1.0e-6 1000 10000
+reset_timestep  0
+
+# 软启动 (NVE Limit + Langevin)
+timestep        0.5
+fix             1 mobile nve/limit 0.05
+fix             2 mobile langevin 300.0 300.0 100.0 48279
+fix_modify      2 temp mobile_temp
+run             5000
+unfix           1
+unfix           2
+
+# NVT 平衡
+timestep        1.0
+fix             3 mobile nvt temp 300.0 300.0 100.0
+fix_modify      3 temp mobile_temp
+run             20000
+unfix           3
+
+# 7. 生产运行
+reset_timestep  0
+timestep        2.0
+fix             nvt_prod mobile nvt temp 300.0 300.0 100.0
+fix_modify      nvt_prod temp mobile_temp
+
+# 统计 Z > 8.0 区域的透过的水分子
+region          permeate_zone block INF INF INF INF 8.0 40.0
+variable        n_flux equal count(water,permeate_zone)
+variable        time_ps equal step*dt/1000.0
+
+fix             print_flux all print 1000 "${time_ps} ${n_flux}" file water_flux_run2.txt screen no title "# Time(ps) N_Water"
+
+dump            1 all custom 5000 trajectory.lammpstrj id type x y z
+dump_modify     1 sort id
+
+run             500000
+write_data      final2.data

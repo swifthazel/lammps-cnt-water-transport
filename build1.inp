@@ -1,0 +1,75 @@
+# 一侧盐水-一侧纯水-外层真空模型
+tolerance 2.0
+filetype pdb
+output system.pdb
+
+# ---------------------------------------------------------
+# 1. 放置 8 根 CNT 形成“一排”阵列 (膜中心位于 z=0) 
+# 管长 13.4 A，因此管子范围是 z: -6.7 到 6.7 
+# ---------------------------------------------------------
+structure cnt.pdb
+  number 1
+  fixed 0.0 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 9.5 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 19.0 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 28.5 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 38.0 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 47.5 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 57.0 0.0 0.0 0.0 0.0 0.0
+end structure
+structure cnt.pdb
+  number 1
+  fixed 66.5 0.0 0.0 0.0 0.0 0.0
+end structure
+
+# ---------------------------------------------------------
+# 2. 放置左侧盐水室 (z: -35 到 -10) 
+# ---------------------------------------------------------
+structure tip3p.pdb
+  number 350
+  inside box 0.0 -10.0 -35.0 76.0 10.0 -6.8
+end structure
+
+structure na.pdb
+  number 50 
+  inside box 0.0 -10.0 -35.0 76.0 10.0 -6.8
+end structure
+
+structure cl.pdb
+  number 50
+  inside box 0.0 -10.0 -35.0 76.0 10.0 -6.8
+end structure
+
+# ---------------------------------------------------------
+# 3. 放置右侧纯水室 (z: 10 到 35)
+# ---------------------------------------------------------
+structure tip3p.pdb
+  number 250
+  inside box 0.0 -10.0 6.8 76.0 10.0 35.0
+end structure
+
+# ---------------------------------------------------------
+# 4. 强制填充管内水链 (复现关键：确保初始态有水桥) 
+# ---------------------------------------------------------
+structure tip3p.pdb
+  number 45 # 8根管子，每根约5-6个水分子
+  inside box 0.0 -2.0 -6.7 76.0 2.0 6.7
+end structure

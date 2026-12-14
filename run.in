@@ -1,0 +1,143 @@
+# =================================================================
+# LAMMPS Input Script: CNT Osmotic Flux (Fixed & Optimized)
+# System: Vacuum | Salt Water | CNT Array | Pure Water | Vacuum
+# =================================================================
+
+# -----------------------------------------------------------------
+# 1. 初始化 (Initialization)
+# -----------------------------------------------------------------
+units           real
+atom_style      full
+# X,Y 周期性; Z 固定(非周期/真空)
+boundary        p p f  
+neighbor        2.0 bin
+neigh_modify    delay 0 every 1 check yes
+
+# 定义势类型
+bond_style      harmonic
+angle_style     harmonic
+
+# -----------------------------------------------------------------
+# 2. 读取数据 (Read Data)
+# -----------------------------------------------------------------
+read_data       system.data
+
+# -----------------------------------------------------------------
+# 3. 力场与电荷 (Force Field)
+# -----------------------------------------------------------------
+pair_style      lj/cut/coul/long 10.0
+# 针对真空层的静电修正
+kspace_style    pppm 1.0e-4
+kspace_modify   slab 3.0
+pair_modify     mix arithmetic
+
+# --- 电荷定义 ---
+set type 1 charge 0.000   # CNT C
+set type 2 charge -0.834  # Water O
+set type 3 charge 0.417   # Water H
+set type 4 charge 1.000   # Na
+set type 5 charge -1.000  # Cl
+
+# --- 范德华参数 ---
+pair_coeff      1 1  0.0700  3.5500  # C-C
+pair_coeff      2 2  0.1521  3.1507  # O-O
+pair_coeff      3 3  0.0000  0.4000  # H-H
+pair_coeff      4 4  0.0469  2.4299  # Na
+pair_coeff      5 5  0.1500  4.0447  # Cl
+
+# --- [关键] 补充键/角参数 (防止 All bond coeffs not set 报错) ---
+# Bond 1: CNT (虚设)
+bond_coeff      1   400.0   1.42
+# Bond 2: Water O-H (SHAKE 接管)
+bond_coeff      2   450.0   0.9572
+# Bond 3: 错误的 Cl-Cl (虚设，极软，防止报错)
+bond_coeff      3   1.0     4.0
+
+# Angle 1: CNT (虚设)
+angle_coeff     1   60.0    120.0
+# Angle 2: Water H-O-H
+angle_coeff     2   55.0    104.52
+
+# -----------------------------------------------------------------
+# 4. 分组与清理 (Groups & Cleaning)
+# -----------------------------------------------------------------
+group           cnt      type 1
+group           water    type 2 3
+group           ions     type 4 5
+group           mobile   union water ions
+
+# [至关重要] 忽略 CNT 内部相互作用
+# 解决 E_pair +190,000 的核心命令！
+neigh_modify    exclude group cnt cnt
+
+# [重要] 删除错误的离子键 (Bond Type 3)
+delete_bonds    ions multi
+
+# -----------------------------------------------------------------
+# 5. 约束设置 (Constraints)
+# -----------------------------------------------------------------
+# A. 固定 CNT
+fix             freeze_cnt cnt setforce 0.0 0.0 0.0
+velocity        cnt set 0.0 0.0 0.0
+
+# B. 水分子 SHAKE (针对 Bond type 2, Angle type 2)
+fix             myshake water shake 0.0001 20 0 b 2 a 2
+
+# C. 反射墙 (防止飞出真空)
+fix             wall_z all wall/reflect zlo -90.0 zhi 90.0
+
+# -----------------------------------------------------------------
+# 6. 平衡阶段 (Equilibration)
+# -----------------------------------------------------------------
+# 输出详细热力学信息，方便监控 E_pair
+thermo          100
+thermo_style    custom step temp press pe ebond epair emol
+
+# [Step 1] 能量最小化
+# 有了 neigh_modify exclude，这里的能量应该能降到负值
+minimize        1.0e-4 1.0e-6 1000 10000
+reset_timestep  0
+
+# [Step 2] 软启动 (NVE Limit)
+# 消除剩余的水分子重叠
+timestep        0.5
+fix             1 mobile nve/limit 0.05
+fix             2 mobile langevin 10.0 300.0 100.0 48279
+run             5000
+unfix           1
+unfix           2
+
+# [Step 3] NVT 预平衡
+timestep        1.0
+fix             3 mobile nvt temp 300.0 300.0 100.0
+# 防止水层整体漂移
+fix             4 mobile recenter INIT INIT NULL
+run             20000
+
+# 清理旧 Fix (保留 fix 4 recenter)
+unfix           3
+
+# -----------------------------------------------------------------
+# 7. 生产运行 (Production)
+# -----------------------------------------------------------------
+reset_timestep  0
+timestep        2.0  # 2fs 步长
+fix             nvt_prod mobile nvt temp 300.0 300.0 100.0
+
+# --- 通量计算 ---
+# 监测 Z > 8.0 区域的水分子数
+region          permeate_zone block INF INF INF INF 8.0 40.0
+group           water_O type 2
+variable        n_flux equal count(water_O,permeate_zone)
+variable        time_ns equal step*dt/1000000.0
+
+# 输出通量数据
+fix             print_flux all print 1000 "${time_ns} ${n_flux}" file water_flux_run1.txt screen no title "# Time(ns) N_Water"
+
+# 输出轨迹
+dump            1 all custom 5000 trajectory.lammpstrj id type x y z
+dump_modify     1 sort id
+
+# 运行 1ns (500,000步)
+run             500000
+write_data      final1.data
